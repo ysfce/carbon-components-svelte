@@ -222,5 +222,6 @@ $ccs-theme-switching: false !default;
 @import "./flag";
 @import "./selection-bar";
 @import "./tree-levels";
+@import "./tree-move";
 // Last: ties with the disabled rules of the fields above.
 @import "./field-disabled-forced-colors";
