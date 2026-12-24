@@ -7,6 +7,12 @@ export const isSideNavRail = writable(false);
 export const isSideNavMobile = writable(false);
 
 /**
+ * Whether the side nav is a rail that opens with a press. `Header` then
+ * shows its menu button at every width, and leaves `isSideNavOpen` to it.
+ */
+export const isSideNavPressRail = writable(false);
+
+/**
  * Whether the links of `HeaderNav` are too wide for the header, with every
  * action that can go already in the "More" menu of `HeaderUtilities`. The
  * header and side nav then act as below their breakpoint.
