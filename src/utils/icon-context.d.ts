@@ -59,6 +59,7 @@ export type IconName =
   | "StopFilledAlt"
   | "Subtract"
   | "Switcher"
+  | "Time"
   | "UndefinedFilled"
   | "Undo"
   | "UnknownFilled"
