@@ -466,6 +466,12 @@ export const navigation: AriaEntry[] = [
     target: () => screen.getByRole("link"),
   },
   {
+    name: "ToolbarColumnSettings",
+    render: (attrs) =>
+      render(ToolbarActionsFixture, { props: { under: "settings", ...attrs } }),
+    target: () => screen.getByRole("button"),
+  },
+  {
     name: "ToolbarColumnVisibility",
     render: (attrs) => render(ToolbarActionsFixture, { props: attrs }),
     target: () => screen.getByRole("button"),
