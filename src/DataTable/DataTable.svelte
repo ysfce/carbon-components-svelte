@@ -150,7 +150,9 @@
    * @property {boolean} [columnHidden] - Whether the column is skipped in render while remaining in `headers`
    * @property {string} [group] - Name of the group the column is in. Neighbors with the same `group` share a heading above them.
    * @property {string} [width]
-   * @property {string} [minWidth]
+   * @property {string} [minWidth] - Also the narrowest that the reader can make the column, when it's in `px` or `rem`
+   * @property {string | number} [maxWidth] - The widest that the reader can make the column, in `px` or `rem`. A number is in pixels. Defaults to 1600.
+   * @property {boolean} [columnResizable] - Override the table's `resizable` for this column
    * @property {number} [print] - Width of the column on paper, in pixels. Defaults to 104. The table needs `print`.
    * @property {"start" | "end"} [columnAlign] - Horizontal alignment of the column header and cells. Logical, so `end` is the right edge in LTR and the left edge in RTL. Defaults to `"start"`.
    */
@@ -168,7 +170,9 @@
    * @property {boolean} [columnHidden] - Whether the column is skipped in render while remaining in `headers`
    * @property {string} [group] - Name of the group the column is in. Neighbors with the same `group` share a heading above them.
    * @property {string} [width]
-   * @property {string} [minWidth]
+   * @property {string} [minWidth] - Also the narrowest that the reader can make the column, when it's in `px` or `rem`
+   * @property {string | number} [maxWidth] - The widest that the reader can make the column, in `px` or `rem`. A number is in pixels. Defaults to 1600.
+   * @property {boolean} [columnResizable] - Override the table's `resizable` for this column
    * @property {number} [print] - Width of the column on paper, in pixels. Defaults to 104. The table needs `print`.
    * @property {"start" | "end"} [columnAlign] - Horizontal alignment of the column header and cells. Logical, so `end` is the right edge in LTR and the left edge in RTL. Defaults to `"start"`.
    * @property {"sum" | "average" | "min" | "max" | ((rows: ReadonlyArray<Row>) => DataTableValue)} [summary] - With `groupBy`, the column's total on each group's heading. `display` formats it, called without a row.
@@ -189,7 +193,9 @@
    * @property {boolean} [columnHidden] - Whether the column is skipped in render while remaining in `headers`
    * @property {string} [group] - Name of the group the column is in. Neighbors with the same `group` share a heading above them.
    * @property {string} [width]
-   * @property {string} [minWidth]
+   * @property {string} [minWidth] - Also the narrowest that the reader can make the column, when it's in `px` or `rem`
+   * @property {string | number} [maxWidth] - The widest that the reader can make the column, in `px` or `rem`. A number is in pixels. Defaults to 1600.
+   * @property {boolean} [columnResizable] - Override the table's `resizable` for this column
    * @property {number} [print] - Width of the column on paper, in pixels. Defaults to 104. The table needs `print`.
    * @property {"start" | "end"} [columnAlign] - Horizontal alignment of the column header and cells. Logical, so `end` is the right edge in LTR and the left edge in RTL. Defaults to `"start"`.
    * @property {"sum" | "average" | "min" | "max" | ((rows: ReadonlyArray<Row>) => DataTableValue)} [summary] - With `groupBy`, the column's total on each group's heading. `display` formats it, called without a row.
@@ -302,6 +308,16 @@
    * @event {{ key: null; direction: "none" } | { key: DataTableKey<Row>; direction: "ascending" | "descending" }} sort - Dispatched when a sortable column header would change the active sort. The event is cancelable: call `preventDefault()` to skip updating `sortKey` / `sortDirection` and skip client side sorting for that click (for example full server side sorting while still reading `detail.key` / `detail.direction` for your API). If not cancelled, the table applies the new sort and sorts the current `rows` client side, unless `externalSort` is set. Typical uses: server side sorting, URL or query string sync, analytics, and persisting sort preferences.
    * @property {DataTableKey<Row> | null} key - Proposed sort column (`header.key`), or `null` when the proposed `direction` is `none`.
    * @property {"ascending" | "descending" | "none"} direction - Proposed sort direction for this click (applied internally unless the event is cancelled).
+   */
+
+  /**
+   * Dispatched when the reader has made a column wider or narrower, before
+   * `columnWidths` changes. Call `preventDefault()` to keep the old widths.
+   * @event resize
+   * @type {object}
+   * @property {DataTableKey<Row>} key
+   * @property {number} width - The column's new width, in pixels
+   * @property {Record<string, number>} widths - The width of every column, by `header.key`
    */
 
   /**
@@ -702,6 +718,20 @@
   export let fixedLayout = false;
 
   /**
+   * Set to `true` to add a handle to each column header that makes the column
+   * wider or narrower. A header's `columnResizable` overrides it.
+   */
+  export let resizable = false;
+
+  /**
+   * The widths in pixels by `header.key`, once the reader has changed one.
+   * The table is then as wide as its columns. Bind it to save the widths,
+   * and set it to `{}` for the columns' own widths again.
+   * @type {Record<string, number>}
+   */
+  export let columnWidths = {};
+
+  /**
    * Set the filtering strategy used by `ToolbarSearch`.
    * - `"remove"`: remove non-matching rows from the DOM and recreate them when the
    *   filter clears.
@@ -839,6 +869,7 @@
   import TableHead from "./TableHead.svelte";
   import TableHeader from "./TableHeader.svelte";
   import TableRow from "./TableRow.svelte";
+  import { columnBounds, columnWidth } from "./column-widths.js";
   import {
     compareValues,
     flattenGroups,
@@ -852,6 +883,7 @@
     shouldIgnoreRowClick,
     summarizeColumn,
   } from "./data-table-utils.js";
+  import { lazyDataTableResize } from "./lazy-data-table-resize.js";
   import { createPrintView } from "./print-view.js";
 
   const { ChevronRight = BuiltinChevronRight } = getIconContext();
@@ -2083,6 +2115,50 @@
     (header) => header.width ?? header.minWidth,
   );
 
+  /**
+   * The widths while a column is dragged.
+   * @type {Record<string, number> | null}
+   */
+  let liveWidths = null;
+  $: widths = liveWidths ?? columnWidths ?? {};
+  $: sized = visibleHeaders.some(({ key }) => widths[key] !== undefined);
+  /**
+   * The table has fixed columns once one has a width in pixels, and its own
+   * width no longer spreads over them.
+   * @type {(header: DataTableHeader<Row>) => string | undefined}
+   */
+  $: columnStyle = sized
+    ? (header) => `width: ${columnWidth(header, widths)}`
+    : formatHeaderWidth;
+  $: headerStyle = sized ? () => undefined : formatHeaderWidth;
+  /** @type {(header: DataTableHeader<Row>) => { width?: number; min: number; max: number } | undefined} */
+  $: resizeOf = (header) =>
+    isResizable(header, resizable)
+      ? { width: widths[header.key], ...columnBounds(header) }
+      : undefined;
+  $: hasResizable = visibleHeaders.some((header) =>
+    isResizable(header, resizable),
+  );
+  $: if (hasResizable) lazyDataTableResize.load();
+
+  /**
+   * @param {DataTableHeader<Row>} header
+   * @param {boolean} resizable
+   */
+  function isResizable(header, resizable) {
+    return !header.empty && (header.columnResizable ?? resizable);
+  }
+
+  /** @param {CustomEvent<{ key: string; width: number; widths: Record<string, number> }>} event */
+  function handleResize({ detail }) {
+    // A hidden column keeps its width.
+    const widths = { ...columnWidths, ...detail.widths };
+    const key = /** @type {DataTableKey<Row>} */ (detail.key);
+    if (dispatch("resize", { ...detail, key, widths }, { cancelable: true })) {
+      columnWidths = widths;
+    }
+  }
+
   // Calculate total columns for spacer rows and expanded row cells
   $: leadingColumns =
     (hasRowDecorator ? 1 : 0) +
@@ -2157,6 +2233,13 @@
    * @param {DataTableNonEmptyHeader<Row> | DataTableComputedHeader<Row>} header
    */
   function handleHeaderClick(event, header) {
+    const { target } = event;
+    if (
+      target instanceof Element &&
+      target.closest(".bx--table-resize__handle")
+    ) {
+      return;
+    }
     dispatch("click", { header });
 
     // A computed column never sorts: it has no value to sort by.
@@ -2336,14 +2419,18 @@
         (stickyHeader === "page" && !virtualConfig && "page")}
       {sortable}
       {useStaticWidth}
-      {fixedLayout}
+      fixedLayout={fixedLayout || sized}
       labelledBy={hasTitle ? titleId : undefined}
       describedBy={hasDescription ? descriptionId : undefined}
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
       aria-describedby={ariaDescribedBy}
       aria-busy={loading ? "true" : undefined}
-      tableStyle={fixedLayout ? "table-layout: fixed" : undefined}
+      tableStyle={sized
+        ? "table-layout: fixed; width: 0; min-width: 0; overflow-wrap: break-word"
+        : fixedLayout
+          ? "table-layout: fixed"
+          : undefined}
       containerStyle={stickyMaxHeight
         ? `max-height: ${stickyMaxHeight}`
         : undefined}
@@ -2355,11 +2442,11 @@
         {#each headerRuns as run (run.headers[0].key)}
           <colgroup class:bx--table-column-group={run.group !== undefined}>
             {#each run.headers as header (header.key)}
-              <col style={formatHeaderWidth(header)} />
+              <col style={columnStyle(header)} />
             {/each}
           </colgroup>
         {/each}
-      {:else if hasCustomHeaderWidth}
+      {:else if hasCustomHeaderWidth || sized}
         <colgroup>
           {#if hasRowDecorator}
             <col />
@@ -2371,7 +2458,7 @@
             <col />
           {/if}
           {#each visibleHeaders as header (header.key)}
-            <col style={formatHeaderWidth(header)} />
+            <col style={columnStyle(header)} />
           {/each}
         </colgroup>
       {/if}
@@ -2550,7 +2637,7 @@
                     rowspan={headerRow.rowSpan}
                     class:bx--table-column-menu={true}
                     class:bx--table-header--group-start={startsGroup}
-                    style={formatHeaderWidth(header)}
+                    style={headerStyle(header)}
                     >{#if header.value}<span class:bx--visually-hidden={true}
                         >{header.value}</span
                       >{/if}</th
@@ -2560,7 +2647,7 @@
                     scope="col"
                     rowspan={headerRow.rowSpan}
                     class:bx--table-header--group-start={startsGroup}
-                    style={formatHeaderWidth(header)}
+                    style={headerStyle(header)}
                   >
                     <div class:bx--table-header-label={true}>
                       {#if header.value}<span class:bx--visually-hidden={true}
@@ -2578,12 +2665,13 @@
                       formatAlignClass(header.columnAlign),
                       startsGroup ? "bx--table-header--group-start" : undefined,
                     )}
-                    style={formatHeaderWidth(header)}
+                    style={headerStyle(header)}
                     sortable={isHeaderSortable(header)}
                     sortDirection={sortKey === header.key
                       ? sortDirection
                       : "none"}
                     active={sortKey === header.key}
+                    resize={resizeOf(header)}
                     {...tableHeaderTranslateWithId
                       ? { translateWithId: tableHeaderTranslateWithId }
                       : {}}
@@ -2602,12 +2690,13 @@
                       formatAlignClass(header.columnAlign),
                       startsGroup ? "bx--table-header--group-start" : undefined,
                     )}
-                    style={formatHeaderWidth(header)}
+                    style={headerStyle(header)}
                     sortable={isHeaderSortable(header)}
                     sortDirection={sortKey === header.key
                       ? sortDirection
                       : "none"}
                     active={sortKey === header.key}
+                    resize={resizeOf(header)}
                     {...tableHeaderTranslateWithId
                       ? { translateWithId: tableHeaderTranslateWithId }
                       : {}}
@@ -3470,6 +3559,17 @@
       {/if}
     </Table>
   </div>
+  {#if hasResizable && $lazyDataTableResize}
+    <svelte:component
+      this={$lazyDataTableResize}
+      root={scrollContainerRef}
+      {id}
+      headers={visibleHeaders}
+      {leadingColumns}
+      bind:live={liveWidths}
+      on:resize={handleResize}
+    />
+  {/if}
   <span role="status" aria-live="polite" class:bx--visually-hidden={true}
     >{statusText}</span
   >
