@@ -28,14 +28,17 @@
   export let live = null;
 
   import { createEventDispatcher, onMount, tick } from "svelte";
+  import AnchoredTooltip from "../Portal/AnchoredTooltip.svelte";
   import { hasModifierKey } from "../utils/has-modifier-key.js";
   import {
     getLayoutDirection,
     inlineKey,
     resolveLayoutDirection,
   } from "../utils/layout-direction.js";
+  import { noop } from "../utils/noop.js";
   import { pointerDrag } from "../utils/pointer-drag.js";
-  import { columnBounds } from "./column-widths.js";
+  import { observeResize } from "../utils/shared-observer.js";
+  import { columnBounds, fittedWidth } from "./column-widths.js";
 
   const HANDLE = ".bx--table-resize__handle";
   const STEP = 10;
@@ -44,10 +47,23 @@
   const dispatch = createEventDispatcher();
   const layoutDirection = getLayoutDirection();
 
-  /** @typedef {{ handle: Element; key: string; min: number; max: number; widths: Record<string, number> }} Column */
+  /** @typedef {{ handle: Element; index: number; key: string; min: number; max: number; widths: Record<string, number> }} Column */
 
   /** @type {(Column & { x: number; sign: number }) | null} */
   let drag = null;
+
+  /**
+   * The handle under the last press. A captured pointer's double click has
+   * `root` as its target.
+   * @type {Element | null}
+   */
+  let pressed = null;
+
+  /**
+   * The names that don't fit on their two lines.
+   * @type {Array<{ anchor: HTMLElement; text: string }>}
+   */
+  let cutNames = [];
 
   function tableHead() {
     return root?.querySelector("table")?.tHead;
@@ -66,24 +82,36 @@
     return resolveLayoutDirection($layoutDirection, root) === "rtl";
   }
 
+  /** The header cell of each column, in the order that they show. */
+  function headerCells() {
+    return (
+      [...(tableHead()?.querySelectorAll("th:not([scope=colgroup])") ?? [])]
+        .map((cell) => ({ cell, box: cell.getBoundingClientRect() }))
+        // With column groups, the header's second row has some of the columns.
+        .sort((a, b) =>
+          isRtl() ? b.box.right - a.box.right : a.box.left - b.box.left,
+        )
+        .slice(leadingColumns)
+    );
+  }
+
   /**
    * The width that each column has now. Two decimals, since whole pixels
    * would move every column a little as the first one is resized.
    */
   function measure() {
-    const boxes = [
-      ...(tableHead()?.querySelectorAll("th:not([scope=colgroup])") ?? []),
-    ]
-      .map((th) => th.getBoundingClientRect())
-      // With column groups, the header's second row has some of the columns.
-      .sort((a, b) => (isRtl() ? b.right - a.right : a.left - b.left))
-      .slice(leadingColumns);
+    const cells = headerCells();
     /** @type {Record<string, number>} */
     const widths = {};
     headers.forEach(({ key }, index) => {
-      widths[key] = Math.round((boxes[index]?.width ?? 0) * 100) / 100;
+      widths[key] = Math.round((cells[index]?.box.width ?? 0) * 100) / 100;
     });
     return widths;
+  }
+
+  function rootFontSize() {
+    const { fontSize } = getComputedStyle(document.documentElement);
+    return Number.parseFloat(fontSize) || undefined;
   }
 
   /**
@@ -92,15 +120,14 @@
    */
   function columnOf(handle) {
     const key = handle.closest("th")?.id.slice(id.length + 1);
-    const header = headers.find((header) => header.key === key);
+    const index = headers.findIndex((header) => header.key === key);
+    const header = headers[index];
     if (!header) return null;
-    const rem = Number.parseFloat(
-      getComputedStyle(document.documentElement).fontSize,
-    );
     return {
       handle,
+      index,
       key: header.key,
-      ...columnBounds(header, rem || undefined),
+      ...columnBounds(header, rootFontSize()),
       widths: measure(),
     };
   }
@@ -123,17 +150,81 @@
     dispatch("resize", { key, width: widths[key], widths });
   }
 
+  /**
+   * The width of a column that fits its longest value and its name. The
+   * browser lays the table out once without wrapping, which counts padding,
+   * icons and slots as they are.
+   * @param {HTMLTableCellElement} cell - The column's header cell
+   */
+  function contentWidth(cell) {
+    const table = cell.closest("table");
+    if (!root || !table) return 0;
+    const elements = [
+      root,
+      table,
+      ...table.querySelectorAll(
+        ":scope > colgroup > col, :scope > thead > tr > th",
+      ),
+    ];
+    const styles = elements.map((element) => element.getAttribute("style"));
+    // A table that gets shorter for a moment would scroll them and the page.
+    const scrolled = [root, table.parentElement].map((element) => ({
+      element,
+      left: element?.scrollLeft ?? 0,
+      top: element?.scrollTop ?? 0,
+    }));
+    root.style.height = `${root.offsetHeight}px`;
+    for (const element of elements.slice(1)) element.removeAttribute("style");
+    table.style.cssText =
+      "table-layout: auto; width: max-content; min-width: 0; white-space: nowrap";
+    table.classList.add("bx--table-resize--measure");
+
+    const { width } = cell.getBoundingClientRect();
+
+    table.classList.remove("bx--table-resize--measure");
+    elements.forEach((element, index) => {
+      const style = styles[index];
+      if (style === null) element.removeAttribute("style");
+      else element.setAttribute("style", style);
+    });
+    for (const { element, left, top } of scrolled) {
+      if (!element) continue;
+      element.scrollLeft = left;
+      element.scrollTop = top;
+    }
+    return width;
+  }
+
+  /** @param {Element} handle */
+  function fit(handle) {
+    const column = columnOf(handle);
+    const cell = handle.closest("th");
+    if (!column || !cell) return;
+    const width = fittedWidth(
+      headers[column.index],
+      contentWidth(cell),
+      rootFontSize(),
+    );
+    commit(column, widthsWith(column, width));
+  }
+
+  function handleDblclick() {
+    if (pressed) fit(pressed);
+  }
+
   function endDrag() {
     drag?.handle.removeAttribute("data-dragging");
     root?.classList.remove("bx--table-resize--dragging");
     drag = null;
     live = null;
+    refresh();
   }
 
   /** @type {import("../utils/pointer-drag.js").PointerDragOptions} */
   const dragOptions = {
     onStart(event) {
       const handle = handleAt(event.target);
+      pressed = handle;
       const column = handle && columnOf(handle);
       if (!column) return false;
       drag = { ...column, x: event.clientX, sign: isRtl() ? -1 : 1 };
@@ -166,6 +257,11 @@
       endDrag();
       return;
     }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      fit(handle);
+      return;
+    }
     const key = inlineKey(event.key, $layoutDirection, handle);
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) return;
     const column = columnOf(handle);
@@ -192,9 +288,31 @@
     }
   }
 
-  /** @param {FocusEvent} event */
-  function handleFocusin(event) {
-    if (handleAt(event.target)) setValues();
+  /**
+   * A cut name shows in a tooltip on what takes the focus in its header, and
+   * under the pointer.
+   */
+  function findCutNames() {
+    cutNames = [
+      ...(tableHead()?.querySelectorAll(".bx--table-resize__name") ?? []),
+    ]
+      .filter((name) => name.scrollHeight > name.clientHeight)
+      .flatMap((name) => {
+        const text = name.textContent?.trim() ?? "";
+        const button = name.closest("button");
+        const anchors = button
+          ? [button]
+          : [name.parentElement, name.closest("th")?.querySelector(HANDLE)];
+        return anchors.flatMap((anchor) =>
+          anchor instanceof HTMLElement ? [{ anchor, text }] : [],
+        );
+      });
+  }
+
+  function refresh() {
+    if (drag || !connected) return;
+    setValues();
+    findCutNames();
   }
 
   /** @type {(() => void) | null} */
@@ -211,11 +329,14 @@
     if (!element) return;
     const action = pointerDrag(element, dragOptions);
     element.addEventListener("keydown", handleKeydown);
-    element.addEventListener("focusin", handleFocusin);
+    element.addEventListener("dblclick", handleDblclick);
+    const table = element.querySelector("table");
+    const stopObserving = table ? observeResize(table, refresh) : noop;
     disconnect = () => {
       action.destroy();
       element.removeEventListener("keydown", handleKeydown);
-      element.removeEventListener("focusin", handleFocusin);
+      element.removeEventListener("dblclick", handleDblclick);
+      stopObserving();
     };
   }
 
@@ -223,15 +344,19 @@
   $: connect(root);
 
   /** @param {unknown[]} _changed */
-  async function updateValues(..._changed) {
+  async function refreshAfter(..._changed) {
     await tick();
-    if (connected) setValues();
+    refresh();
   }
 
-  $: updateValues(root, headers);
+  $: refreshAfter(root, headers);
 
   onMount(() => () => {
     disconnect?.();
     connected = null;
   });
 </script>
+
+{#each cutNames as { anchor, text } (anchor)}
+  <AnchoredTooltip {anchor} {text} enabled={!drag} passEscapeWhenFocused />
+{/each}

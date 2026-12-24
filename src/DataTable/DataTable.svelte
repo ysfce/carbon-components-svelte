@@ -2677,7 +2677,12 @@
                       : {}}
                     on:click={(event) => handleHeaderClick(event, header)}
                   >
-                    <slot name="cellHeader" {header}>{header.value}</slot>
+                    <slot name="cellHeader" {header}
+                      >{#if isResizable(header, resizable)}<span
+                          class:bx--table-resize__name={true}
+                          >{header.value}</span
+                        >{:else}{header.value}{/if}</slot
+                    >
                     <svelte:fragment slot="decorator">
                       <slot name="headerDecorator" {header} />
                     </svelte:fragment>
@@ -2702,7 +2707,12 @@
                       : {}}
                     on:click={(event) => handleHeaderClick(event, header)}
                   >
-                    <slot name="cellHeader" {header}>{header.value}</slot>
+                    <slot name="cellHeader" {header}
+                      >{#if isResizable(header, resizable)}<span
+                          class:bx--table-resize__name={true}
+                          >{header.value}</span
+                        >{:else}{header.value}{/if}</slot
+                    >
                   </TableHeader>
                 {/if}
               {/if}
