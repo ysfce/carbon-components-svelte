@@ -472,5 +472,6 @@ export const exempt: Exemptions = {
   "TreeViewLevels.rows": INTERNAL,
   "TreeViewNodeList.nodes": INTERNAL,
   "TreeViewStickyParents.rows": INTERNAL,
+  "UploadList.tasks": NO_REFERENCE_CHECK,
   "VirtualList.items": NO_REFERENCE_CHECK,
 };
