@@ -149,8 +149,9 @@ export function headerText(header) {
 
 /**
  * Splits headers into runs of neighbors with the same `group`, so hiding or
- * moving a column can't leave a heading over the wrong columns.
- * @template {{ group?: string }} Header
+ * moving a column can't leave a heading over the wrong columns. One that is
+ * pinned and one that scrolls can't share a heading.
+ * @template {{ group?: string; columnPinned?: "start" | "end" }} Header
  * @param {ReadonlyArray<Header>} headers
  * @returns {Array<{ group: string | undefined; headers: Header[] }>}
  */
@@ -160,8 +161,13 @@ export function groupHeaders(headers) {
   for (const header of headers) {
     const group = header.group || undefined;
     const last = runs[runs.length - 1];
-    if (last && last.group === group) last.headers.push(header);
-    else runs.push({ group, headers: [header] });
+    if (
+      last &&
+      last.group === group &&
+      last.headers[0].columnPinned === header.columnPinned
+    ) {
+      last.headers.push(header);
+    } else runs.push({ group, headers: [header] });
   }
   return runs;
 }

@@ -23,6 +23,9 @@
   /** @type {Set<string>} */
   export let aiLabelColumns;
 
+  /** @type {import("./pinned-columns.js").Pins | null} */
+  export let pins = null;
+
   import { createEventDispatcher } from "svelte";
 
   const dispatch = createEventDispatcher();
@@ -34,6 +37,7 @@
     <th
       scope="row"
       class={getClass(cell, cellIndex)}
+      style={pins?.columns[cell.key]?.style}
       class:bx--table-cell={true}
       class:bx--table-cell--column-ai-label={aiLabelColumns.has(
         `${id}-${cell.key}`,
@@ -45,6 +49,7 @@
   {:else}
     <td
       class={getClass(cell, cellIndex)}
+      style={pins?.columns[cell.key]?.style}
       class:bx--table-cell={true}
       class:bx--table-column-menu={cell.empty && cell.columnMenu}
       class:bx--table-cell--column-ai-label={aiLabelColumns.has(
