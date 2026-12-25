@@ -5,6 +5,7 @@
    * @slot {{}} titleChildren
    * @event confirm
    * @event {{ error: unknown }} confirm:error
+   * @event {{ text: string }} click:button--secondary
    */
 
   /**
@@ -250,6 +251,7 @@
   on:close={handleClose}
   on:transitionend
   on:submit={handleSubmit}
+  on:click:button--secondary
   on:click:button--secondary={handleClickSecondary}
 >
   <svelte:fragment slot="heading">
