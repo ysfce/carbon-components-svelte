@@ -23,6 +23,9 @@ export declare const UI_SHELL_HEADER_HEIGHT: 48;
 /** The most recently mounted `HamburgerMenu` trigger button. */
 export declare const hamburgerMenuRef: Writable<HTMLButtonElement | null>;
 
+/** The "More" button of a mounted `BottomNav`. */
+export declare const bottomNavMoreRef: Writable<HTMLButtonElement | null>;
+
 /**
  * Count a mounted `Header` so `isHeaderRendered` stays `true` until the
  * last one unmounts. Returns the callback to run on unmount.

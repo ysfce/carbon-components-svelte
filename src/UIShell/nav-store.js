@@ -56,3 +56,10 @@ export function trackHeaderRendered() {
  * @type {import("svelte/store").Writable<HTMLButtonElement | null>}
  */
 export const hamburgerMenuRef = writable(null);
+
+/**
+ * The "More" button of a mounted `BottomNav`, which stands in for the
+ * `HamburgerMenu` below the `md` breakpoint.
+ * @type {import("svelte/store").Writable<HTMLButtonElement | null>}
+ */
+export const bottomNavMoreRef = writable(null);
